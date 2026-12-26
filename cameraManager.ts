@@ -1,15 +1,15 @@
-
-interface AnimateData {
+export interface AnimateData {
     position: number[];
     rotParams: number[];
     duration: number;
-}
+};
 
 interface CameraAnimationData {
     startPos: Vector3;
-    startRot: number[];
+    startRot: Vector3;
     endPos: Vector3;
-    endRot: number[];
+    endRot: Vector3;
+    rotationOrder: number;
     duration: number;
     startTime: number;
 };
@@ -18,6 +18,8 @@ class Camera {
     protected camera: CameraMp | null = null;
 
     public create(coords: Vector3, rotParams: number[], fov: number): void {
+        this.destroy();
+
         this.camera = mp.cameras.new(
             'default',
             coords,
@@ -31,51 +33,52 @@ class Camera {
     };
 
     public destroy(): void {
-        if (!this.camera || !mp.cameras.exists(this.camera)) return;
-
-        this.camera.destroy();
+        const camera = this.camera;
         this.camera = null;
+
+        if (!camera || !mp.cameras.exists(camera)) return;
+
+        camera.destroy();
         mp.game.cam.renderScriptCams(false, false, 0, true, false);
     };
 
-    public setPos(coords: Vector3, rot: number[]): void {
+    public setPos(coords: Vector3, rotParams: number[]): void {
         if (!this.camera || !mp.cameras.exists(this.camera)) return;
 
         this.camera.setCoord(coords.x, coords.y, coords.z);
-        this.camera.setRot(rot[0], rot[1], rot[2], rot[3]);
+        this.camera.setRot(rotParams[0], rotParams[1], rotParams[2], rotParams[3]);
     };
 };
 
-class CameraAnimation extends Camera {
-
-    private renderEvent: ((dt: number) => void) | null = null;
+export class CameraAnimation extends Camera {
+    private renderEvent: (() => void) | null = null;
     private animationData: CameraAnimationData | null = null;
 
-    public goAnimate(_data: AnimateData): void {
+    public goAnimate(data: AnimateData | string): void {
         if (!this.camera || !mp.cameras.exists(this.camera)) return;
 
-        const data = this.parseData(_data);
-        const end = data.position;
-        const duration = data.duration;
+        const { position, rotParams, duration }: AnimateData = typeof data === 'string'
+            ? JSON.parse(data)
+            : data;
 
-        const endPos = new mp.Vector3(
-            end[0],
-            end[1],
-            end[2]
-        );
-        const endRot = data.rotParams;
+        if (!Number.isFinite(duration)) return;
 
-        const currentPos = this.camera.getCoord();
-        const currentRotVec = this.camera.getRot(2);
-        const startRot = [currentRotVec.x, currentRotVec.y, currentRotVec.z];
+        const endPos = new mp.Vector3(position[0], position[1], position[2]);
 
-        if (this.vectorsEqual(currentPos, endPos)) return;
+        if (duration <= 0) {
+            this.stopAnimation();
+            this.setPos(endPos, rotParams);
+            return;
+        }
+
+        const rotationOrder = rotParams[3];
 
         this.animationData = {
-            startPos: currentPos,
-            startRot,
+            startPos: this.camera.getCoord(),
+            startRot: this.camera.getRot(rotationOrder),
             endPos,
-            endRot,
+            endRot: new mp.Vector3(rotParams[0], rotParams[1], rotParams[2]),
+            rotationOrder,
             duration,
             startTime: Date.now()
         };
@@ -83,45 +86,7 @@ class CameraAnimation extends Camera {
         if (!this.renderEvent) {
             this.renderEvent = () => this.onRender();
             mp.events.add('render', this.renderEvent);
-        };
-    };
-
-    private onRender(): void {
-        if (!this.camera || !mp.cameras.exists(this.camera)) return;
-        if (!this.animationData) return;
-
-        const { startPos, startRot, endPos, endRot, duration, startTime } = this.animationData;
-        const elapsed = Date.now() - startTime;
-        let progress = Math.min(elapsed / duration, 1);
-        progress = this.easeInOutQuad(progress);
-
-        const interpPos = new mp.Vector3(
-            startPos.x + (endPos.x - startPos.x) * progress,
-            startPos.y + (endPos.y - startPos.y) * progress,
-            startPos.z + (endPos.z - startPos.z) * progress
-        );
-
-        const interpRot = new mp.Vector3(
-            startRot[0] + (endRot[0] - startRot[0]) * progress,
-            startRot[1] + (endRot[1] - startRot[1]) * progress,
-            startRot[2] + (endRot[2] - startRot[2]) * progress
-        );
-
-        this.camera.setCoord(interpPos.x, interpPos.y, interpPos.z);
-        this.camera.setRot(interpRot.x, interpRot.y, interpRot.z, 2);
-
-        if (elapsed >= duration) {
-            this.stopAnimation();
-        };
-    };
-
-    private stopAnimation(): void {
-        if (this.renderEvent) {
-            mp.events.remove('render', this.renderEvent);
-            this.renderEvent = null;
-        };
-
-        this.animationData = null;
+        }
     };
 
     public destroy(): void {
@@ -129,15 +94,52 @@ class CameraAnimation extends Camera {
         super.destroy();
     };
 
-    private parseData(data: AnimateData): AnimateData {
-        return typeof data === 'string' ? JSON.parse(data) : data;
+    private onRender(): void {
+        if (!this.camera || !mp.cameras.exists(this.camera)) {
+            this.stopAnimation();
+            return;
+        }
+
+        if (!this.animationData) return;
+
+        const { startPos, startRot, endPos, endRot, rotationOrder, duration, startTime } = this.animationData;
+        const elapsed = Math.max(Date.now() - startTime, 0);
+
+        if (elapsed >= duration) {
+            this.camera.setCoord(endPos.x, endPos.y, endPos.z);
+            this.camera.setRot(endRot.x, endRot.y, endRot.z, rotationOrder);
+            this.stopAnimation();
+            return;
+        }
+
+        const progress = this.easeInOutQuad(elapsed / duration);
+
+        this.camera.setCoord(
+            startPos.x + (endPos.x - startPos.x) * progress,
+            startPos.y + (endPos.y - startPos.y) * progress,
+            startPos.z + (endPos.z - startPos.z) * progress
+        );
+
+        this.camera.setRot(
+            startRot.x + (endRot.x - startRot.x) * progress,
+            startRot.y + (endRot.y - startRot.y) * progress,
+            startRot.z + (endRot.z - startRot.z) * progress,
+            rotationOrder
+        );
     };
 
-    private vectorsEqual(a: Vector3, b: Vector3): boolean {
-        return a.x === b.x && a.y === b.y && a.z === b.z;
+    private stopAnimation(): void {
+        if (this.renderEvent) {
+            mp.events.remove('render', this.renderEvent);
+            this.renderEvent = null;
+        }
+
+        this.animationData = null;
     };
 
-    private easeInOutQuad(t: number): number {
-        return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    private easeInOutQuad(progress: number): number {
+        return progress < 0.5
+            ? 2 * progress * progress
+            : 1 - Math.pow(-2 * progress + 2, 2) / 2;
     };
-}
+};
