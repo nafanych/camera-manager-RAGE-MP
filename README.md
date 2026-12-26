@@ -1,26 +1,27 @@
-## 📷 Готовый камера-менеджер для сервера RAGE:MP
+# RAGE:MP Camera Manager
 
-Легкое взаимодествие камерами - создавайте камеры, управляте, анимируйте их плавно с разными параметрами.
+A client-side TypeScript utility for creating a scripted camera and animating its position and rotation in RAGE:MP.
 
-## 📦 Установка
+## Setup
 
-Скопируйте данный код, создайте файл в клиент-папке (например, `client_packages/client/cameraManager.ts`);
-Импортируйте этот файл в `client_packages/index.ts` : `import './client/cameraManager.ts`.
+Copy [`cameraManager.ts`](cameraManager.ts) into your client-side TypeScript source directory. Import `CameraAnimation` from the script that controls your camera and build your client package as usual.
 
-# 🛠 Использование
+## Usage
 
 ```typescript
-const camera: CameraAnimation = new CameraAnimation(); // создание экземпляра камеры
+import { CameraAnimation } from './cameraManager';
 
-camera.create(new mp.Vector3(100, 200, 300), [0, 0, 0, 0], 60); // создание камеры
-camera.setPos(new mp.Vector3(100, 200, 300), [0, 0, 0, 0]); // поставить позицию камере
-camera.destroy(); // удалить камеру
+const camera = new CameraAnimation();
 
-const animation: AnimateData = { // переменная которая хранит информацию о анимации
-    "position": [400, 500, 200], // конечная позиция (она будет анимироваться от коордит, на которых находится сейчас)
-    "rotParams": [0, 0, 0, 0],  // параметры
-    "duration": 1500 // время анимации в мс.
-};
+camera.create(new mp.Vector3(100, 200, 300), [0, 0, 0, 2], 60);
 
-camera.goAnimate(animation); // запустить анимацию для камеры, с нашими параметрами в переменной
+camera.goAnimate({
+    position: [400, 500, 200],
+    rotParams: [0, 0, 45, 2],
+    duration: 1500
+});
 ```
+
+`rotParams` contains three rotation angles and the rotation order: `[x, y, z, order]`. `duration` is in milliseconds. Use `setPos(coords, rotParams)` to move the camera immediately.
+
+When the scripted camera is no longer needed, call `camera.destroy()` to return to the gameplay camera.
